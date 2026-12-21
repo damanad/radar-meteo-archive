@@ -1,0 +1,46 @@
+name: capture radar
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"           # GitHub may start scheduled runs late or skip some under load
+  workflow_dispatch:
+
+concurrency:
+  group: capture
+  cancel-in-progress: false
+
+permissions:
+  contents: write                     # upload release assets
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Fetch the day files already archived (today and yesterday, UTC)
+        run: |
+          mkdir -p work
+          for d in $(date -u +%F) $(date -u -d yesterday +%F); do
+            tag="frames-${d:0:7}"
+            gh release download "$tag" -p "$d.tar" -D work 2>/dev/null || true
+          done
+      - name: Capture
+        env:
+          AEMET_API_KEY: ${{ secrets.AEMET_API_KEY }}
+        run: python capture.py work | tee capture.log
+      - name: Upload changed day files to the month's release
+        run: |
+          for f in $(grep '^changed ' capture.log | cut -d' ' -f2); do
+            d="${f%.tar}"; tag="frames-${d:0:7}"
+            gh release view "$tag" >/dev/null 2>&1 || \
+              gh release create "$tag" --title "Radar frames ${d:0:7}" \
+                --notes "One tar per UTC day. See README for sources, credits and layout." --latest=false
+            gh release upload "$tag" "work/$f" --clobber
+          done

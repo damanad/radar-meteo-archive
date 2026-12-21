@@ -1,0 +1,153 @@
+"""Save public weather radar frames before they disappear, into one tar file per day.
+
+Sources (both public, no login):
+  * Meteocat radar as served to ACA's real-time map (aetr.aca.gencat.cat/vecttiles), vector tiles
+    over Catalonia: 6-minute rain intensity and the hourly radar-gauge accumulation (every 30 min).
+    ACA keeps these for months, so each run also fills any gap in the last 6 hours.
+  * AEMET OpenData radar images (needs a free key in AEMET_API_KEY): the national composite
+    (every 30 min) and the 15 regional radars (every 10 min). AEMET only serves the latest image,
+    so this has to run every 10 minutes.
+
+Output: work/<YYYY-MM-DD>.tar holding
+  aca/<product>/<YYYYMMDDTHHMMSS>/<z>_<x>_<y>.pbf
+  aemet/<radar>/<YYYYMMDDTHHMM>.<ext>        (time = AEMET's image time if given, else fetch time)
+
+    python capture.py WORKDIR     # WORKDIR may already hold today's tar; new frames are appended
+"""
+from __future__ import annotations
+
+import io
+import os
+import sys
+import tarfile
+import time
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+import requests
+
+UA = {"User-Agent": "radar-archive/0.1 (public radar frames, research)"}
+ACA = "https://aetr.aca.gencat.cat/vecttiles"
+ACA_PRODUCTS = {"smc_radar/rain_intensity_6min": 6, "smc_radar_combined/rain_accumulation_01h": 30}
+ACA_TILES = [(5, x, y) for x in (15, 16) for y in (11, 12)]
+BACKFILL_H = 6
+AEMET = "https://opendata.aemet.es/opendata/api/red/radar"
+AEMET_RADARS = ["am", "sa", "pm", "ba", "cc", "co", "ss", "la", "ma", "mu", "vd", "se", "za", "va", "ca"]
+
+s = requests.Session()
+s.headers.update(UA)
+
+
+def stamps(step_min: int, now: datetime) -> list[datetime]:
+    t = now.replace(second=0, microsecond=0)
+    t -= timedelta(minutes=t.minute % step_min)
+    out = []
+    while t >= now - timedelta(hours=BACKFILL_H):
+        out.append(t)
+        t -= timedelta(minutes=step_min)
+    return out
+
+
+def open_day(work: Path, day: str) -> tuple[Path, set[str]]:
+    tar = work / f"{day}.tar"
+    names = set()
+    if tar.exists():
+        with tarfile.open(tar) as tf:
+            names = set(tf.getnames())
+    return tar, names
+
+
+def add(work: Path, cache: dict, name: str, data: bytes, when: datetime):
+    day = when.strftime("%Y-%m-%d")
+    if day not in cache:
+        cache[day] = open_day(work, day) + ([],)
+    tar, names, new = cache[day]
+    if name not in names:
+        names.add(name)
+        new.append((name, data))
+
+
+def aca(work: Path, cache: dict, now: datetime) -> int:
+    n = 0
+    for product, step in ACA_PRODUCTS.items():
+        for t in stamps(step, now):
+            stamp = t.strftime("%Y%m%dT%H%M%S")
+            day = t.strftime("%Y-%m-%d")
+            if day not in cache:
+                cache[day] = open_day(work, day) + ([],)
+            names = cache[day][1]
+            for z, x, y in ACA_TILES:
+                name = f"aca/{product.replace('/', '_')}/{stamp}/{z}_{x}_{y}.pbf"
+                if name in names:
+                    continue
+                try:
+                    r = s.get(f"{ACA}/{product}/{stamp}/{z}/{x}/{y}.pbf", timeout=30)
+                except requests.RequestException:
+                    continue
+                if r.status_code == 200 and r.content:
+                    add(work, cache, name, r.content, t)
+                    n += 1
+                time.sleep(0.2)
+    return n
+
+
+def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
+    n = 0
+    for radar in ["nacional"] + AEMET_RADARS:
+        url = f"{AEMET}/nacional" if radar == "nacional" else f"{AEMET}/regional/{radar}"
+        try:
+            meta = s.get(url, params={"api_key": key}, timeout=30).json()
+            if meta.get("estado") != 200 or not meta.get("datos"):
+                print("aemet", radar, meta.get("estado"), meta.get("descripcion"), flush=True)
+                continue
+            r = s.get(meta["datos"], timeout=60)
+            r.raise_for_status()
+        except (requests.RequestException, ValueError) as e:
+            print("aemet", radar, "failed", e, flush=True)
+            continue
+        when = now
+        if r.headers.get("Last-Modified"):
+            try:
+                when = parsedate_to_datetime(r.headers["Last-Modified"]).astimezone(timezone.utc)
+            except (TypeError, ValueError):
+                pass
+        ext = {"image/gif": "gif", "image/png": "png", "image/tiff": "tif", "image/jpeg": "jpg"}.get(
+            (r.headers.get("Content-Type") or "").split(";")[0], "bin")
+        add(work, cache, f"aemet/{radar}/{when:%Y%m%dT%H%M}.{ext}", r.content, when)
+        n += 1
+        time.sleep(1.5)                                   # AEMET allows ~50 requests a minute
+    return n
+
+
+def flush(cache: dict) -> list[Path]:
+    changed = []
+    for day, (tar, names, new) in cache.items():
+        if not new:
+            continue
+        mode = "a" if tar.exists() else "w"
+        with tarfile.open(tar, mode) as tf:
+            for name, data in new:
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                info.mtime = int(time.time())
+                tf.addfile(info, io.BytesIO(data))
+        changed.append(tar)
+        print(day, "+", len(new), "files", flush=True)
+    return changed
+
+
+def main(work: str):
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    cache: dict = {}
+    print("aca tiles", aca(work, cache, now), flush=True)
+    key = os.environ.get("AEMET_API_KEY", "").strip()
+    print("aemet images", aemet(work, cache, key, now) if key else "skipped (no AEMET_API_KEY)", flush=True)
+    for p in flush(cache):
+        print("changed", p.name)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else "work")
