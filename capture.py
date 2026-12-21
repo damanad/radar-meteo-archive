@@ -16,6 +16,7 @@ Output: work/<YYYY-MM-DD>.tar holding
 """
 from __future__ import annotations
 
+import gzip
 import io
 import re
 import os
@@ -152,7 +153,9 @@ def aemet_composite(work: Path, cache: dict) -> int:
             if not (m.isfile() and hit):
                 continue
             when = datetime.strptime(hit.group(1), "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
-            add(work, cache, f"aemet/compo/{when:%Y%m%dT%H%M}.tif", tf.extractfile(m).read(), when)
+            # gzip: a raw frame is ~340 KB but mostly empty, gzipped ~6 KB
+            data = gzip.compress(tf.extractfile(m).read(), mtime=0)
+            add(work, cache, f"aemet/compo/{when:%Y%m%dT%H%M}.tif.gz", data, when)
             n += 1
         return n
     except (requests.RequestException, tarfile.TarError) as e:

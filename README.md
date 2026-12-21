@@ -9,7 +9,7 @@ latest images (AEMET) or an archive of unknown lifetime (ACA). Nothing else live
 | --- | --- | --- |
 | Meteocat radar, 6-min rain intensity (mm/h), Catalonia | every 6 min | vector tiles of ACA's real-time map, `aetr.aca.gencat.cat/vecttiles/smc_radar/rain_intensity_6min/` |
 | Meteocat radar + gauges, 1-hour accumulation (mm), Catalonia | every 30 min | `.../smc_radar_combined/rain_accumulation_01h/` |
-| AEMET national radar composite (GeoTIFF, EPSG:4326, ~2.6 km, uint8 reflectivity classes) | every 10 min | AEMET radar web page download `www.aemet.es/es/api-eltiempo/radar/download/compo` (last ~4 h per download, no key). The OpenData `/api/red/radar/nacional` image answers 404. |
+| AEMET national radar composite (gzipped GeoTIFF, EPSG:4326, ~2.6 km, uint8 reflectivity classes) | every 10 min | AEMET radar web page download `www.aemet.es/es/api-eltiempo/radar/download/compo` (last ~4 h per download, no key). The OpenData `/api/red/radar/nacional` image answers 404. |
 | AEMET regional radars, 15 (GIF image) | every 10 min | AEMET OpenData `/api/red/radar/regional/{radar}`: Almería, Asturias, Illes Balears, Barcelona, Cáceres, A Coruña, Madrid, Málaga, Murcia, Palencia, Las Palmas, Sevilla, Valencia, Vizcaya, Zaragoza |
 
 Tiles are Mapbox vector tiles (zoom 5, x 15-16, y 11-12) holding rain-band polygons
@@ -22,7 +22,7 @@ One release per month (`frames-YYYY-MM`), one tar per UTC day (`YYYY-MM-DD.tar`)
 
     aca/<product>/<YYYYMMDDTHHMMSS>/<z>_<x>_<y>.pbf
     aemet/<radar>/<YYYYMMDDTHHMM>.<ext>     (regional: capture time)
-    aemet/compo/<YYYYMMDDTHHMM>.tif        (national: frame time, UTC)
+    aemet/compo/<YYYYMMDDTHHMM>.tif.gz     (national: frame time, UTC)
 
 ## Credits and terms
 
