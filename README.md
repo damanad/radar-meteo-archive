@@ -48,3 +48,6 @@ renew it, set the repository variable `AEMET_KEY_CREATED` (YYYY-MM-DD) to the ne
 at once if AEMET rejects the key.
 
 Scheduled GitHub runs can start late or be skipped under load; gaps show as missing frames.
+
+Note: `2026-12-20.tar` and `2026-12-21.tar` also hold about 24 uncompressed `aemet/compo/*.tif`
+frames from a test run; they duplicate the `.tif.gz` frames of the same times.
