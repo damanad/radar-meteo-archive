@@ -10,7 +10,7 @@ latest images (AEMET) or an archive of unknown lifetime (ACA). Nothing else live
 | Meteocat radar, 6-min rain intensity (mm/h), Catalonia | every 6 min | vector tiles of ACA's real-time map, `aetr.aca.gencat.cat/vecttiles/smc_radar/rain_intensity_6min/` |
 | Meteocat radar + gauges, 1-hour accumulation (mm), Catalonia | every 30 min | `.../smc_radar_combined/rain_accumulation_01h/` |
 | AEMET national radar composite (image) | every 30 min | AEMET OpenData `/api/red/radar/nacional` (needs `AEMET_API_KEY` secret) |
-| AEMET regional radars, 15 (image) | every 10 min | AEMET OpenData `/api/red/radar/regional/{radar}` |
+| AEMET regional radars, 15 (GIF image) | every 10 min | AEMET OpenData `/api/red/radar/regional/{radar}`: Almería, Asturias, Illes Balears, Barcelona, Cáceres, A Coruña, Madrid, Málaga, Murcia, Palencia, Las Palmas, Sevilla, Valencia, Vizcaya, Zaragoza |
 
 Tiles are Mapbox vector tiles (zoom 5, x 15-16, y 11-12) holding rain-band polygons
 (`ELEV_MIN`/`ELEV_MAX`). The ACA hourly tile stamped T was found to match rain gauges for the
@@ -27,7 +27,18 @@ One release per month (`frames-YYYY-MM`), one tar per UTC day (`YYYY-MM-DD.tar`)
 
 - Radar data: Servei Meteorològic de Catalunya (Meteocat), distributed through the Agència
   Catalana de l'Aigua (ACA) real-time map. ACA publishes no reuse terms for these tiles.
-- "Fuente: AEMET" (Agencia Estatal de Meteorología), AEMET OpenData reuse conditions.
+- AEMET images: "Información elaborada por la Agencia Estatal de Meteorología" (© AEMET), reused
+  unchanged under AEMET's general reuse conditions (https://www.aemet.es/es/nota_legal): commercial
+  and non-commercial reuse allowed if AEMET is cited, the meaning is not distorted and the AEMET logo
+  is kept on products that carry it.
+
+## Kaggle mirror
+
+`kaggle.yml` uploads the finished days of each year to the public Kaggle dataset
+`<user>/spain-weather-radar-<year>` every Monday (or on demand). It needs the repository secret
+`KAGGLE_API_TOKEN` (Kaggle > Settings > API > Generate New Token) and does nothing without it.
+Kaggle versions always hold every file, so each run uploads the whole year again; that is why
+there is one dataset per year.
 
 ## AEMET key
 

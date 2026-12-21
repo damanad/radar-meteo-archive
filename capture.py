@@ -33,7 +33,10 @@ ACA_PRODUCTS = {"smc_radar/rain_intensity_6min": 6, "smc_radar_combined/rain_acc
 ACA_TILES = [(5, x, y) for x in (15, 16) for y in (11, 12)]
 BACKFILL_H = 6
 AEMET = "https://opendata.aemet.es/opendata/api/red/radar"
-AEMET_RADARS = ["am", "sa", "pm", "ba", "cc", "co", "ss", "la", "ma", "mu", "vd", "se", "za", "va", "ca"]
+# Codes from AEMET OpenData's API spec: Almería, Asturias, Illes Balears, Barcelona, Cáceres, A Coruña,
+# Madrid, Málaga, Murcia, Palencia, Las Palmas, Sevilla, Valencia, Vizcaya, Zaragoza.
+AEMET_RADARS = ["am", "sa", "pm", "ba", "cc", "co", "ma", "ml", "mu", "vd", "ca", "se", "va", "ss", "za"]
+MAGIC = {b"GIF8": "gif", b"\x89PNG": "png", b"\xff\xd8\xff": "jpg", b"II*\x00": "tif", b"MM\x00*": "tif"}
 
 s = requests.Session()
 s.headers.update(UA)
@@ -93,7 +96,7 @@ def aca(work: Path, cache: dict, now: datetime) -> int:
 
 
 def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
-    n = 0
+    n, missing = 0, []
     for radar in ["nacional"] + AEMET_RADARS:
         url = f"{AEMET}/nacional" if radar == "nacional" else f"{AEMET}/regional/{radar}"
         try:
@@ -105,6 +108,9 @@ def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
             if meta.get("estado") in (401, 403) or "api key" in str(meta.get("descripcion", "")).lower():
                 key_rejected(f"{meta.get('estado')} {meta.get('descripcion')}")
                 return n
+            if meta.get("estado") == 404:              # AEMET has no current image for it
+                missing.append(radar)
+                continue
             if meta.get("estado") != 200 or not meta.get("datos"):
                 print("aemet", radar, meta.get("estado"), meta.get("descripcion"), flush=True)
                 continue
@@ -119,11 +125,12 @@ def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
                 when = parsedate_to_datetime(r.headers["Last-Modified"]).astimezone(timezone.utc)
             except (TypeError, ValueError):
                 pass
-        ext = {"image/gif": "gif", "image/png": "png", "image/tiff": "tif", "image/jpeg": "jpg"}.get(
-            (r.headers.get("Content-Type") or "").split(";")[0], "bin")
+        ext = next((e for m, e in MAGIC.items() if r.content.startswith(m)), "bin")
         add(work, cache, f"aemet/{radar}/{when:%Y%m%dT%H%M}.{ext}", r.content, when)
         n += 1
         time.sleep(1.5)                                   # AEMET allows ~50 requests a minute
+    if missing:
+        print("aemet no current image (404) for:", " ".join(missing), flush=True)
     return n
 
 

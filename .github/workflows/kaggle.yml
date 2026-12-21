@@ -1,0 +1,53 @@
+name: mirror to Kaggle
+
+on:
+  schedule:
+    - cron: "30 3 * * 1"              # Mondays 03:30 UTC, after the last frames of Sunday are in
+  workflow_dispatch:
+    inputs:
+      year:
+        description: "Year to upload (default: the years of the last 7 finished days)"
+        required: false
+
+concurrency:
+  group: kaggle
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install kaggle
+      - name: Upload each year with finished days
+        run: |
+          if [ -z "$KAGGLE_API_TOKEN" ] && [ -z "$KAGGLE_KEY" ]; then
+            echo "No KAGGLE_API_TOKEN secret, nothing to do"; exit 0
+          fi
+          today=$(date -u +%F)
+          years="${{ inputs.year }}"
+          [ -n "$years" ] || years=$(for i in 1 2 3 4 5 6 7; do date -u -d "-$i day" +%Y; done | sort -u)
+          for y in $years; do
+            rm -rf "kaggle/$y"; mkdir -p "kaggle/$y"
+            for tag in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[].tag_name | select(startswith(\"frames-$y-\"))"); do
+              gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | "\(.id) \(.name)"' |
+              while read -r id name; do
+                [[ "$name" < "$today.tar" ]] || continue          # today's file is still growing
+                gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "kaggle/$y/$name"
+              done
+            done
+            python kaggle_sync.py "$y" "kaggle/$y"
+            rm -rf "kaggle/$y"
+          done
