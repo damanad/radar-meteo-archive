@@ -148,6 +148,7 @@ def aemet_composite(work: Path, cache: dict) -> int:
         r.raise_for_status()
         tf = tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz")
         n = 0
+     
         for m in tf.getmembers():
             hit = re.search(r"radw(\d{12})", m.name)
             if not (m.isfile() and hit):
