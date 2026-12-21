@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install kaggle
+      - run: pip install kaggle six          # kaggle 2.x imports six without declaring it
       - name: Upload each year with finished days
         run: |
           if [ -z "$KAGGLE_API_TOKEN" ] && [ -z "$KAGGLE_KEY" ]; then
