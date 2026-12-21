@@ -17,6 +17,7 @@ Output: work/<YYYY-MM-DD>.tar holding
 from __future__ import annotations
 
 import io
+import re
 import os
 import sys
 import tarfile
@@ -33,6 +34,10 @@ ACA_PRODUCTS = {"smc_radar/rain_intensity_6min": 6, "smc_radar_combined/rain_acc
 ACA_TILES = [(5, x, y) for x in (15, 16) for y in (11, 12)]
 BACKFILL_H = 6
 AEMET = "https://opendata.aemet.es/opendata/api/red/radar"
+# The OpenData national image (/api/red/radar/nacional) answers 404. AEMET's radar web page offers
+# the national composite instead as GeoTIFFs (EPSG:4326, ~2.6 km, uint8 reflectivity classes,
+# every 10 min, last ~4 h per download), no key needed.
+AEMET_COMPOSITE = "https://www.aemet.es/es/api-eltiempo/radar/download/compo"
 # Codes from AEMET OpenData's API spec: Almería, Asturias, Illes Balears, Barcelona, Cáceres, A Coruña,
 # Madrid, Málaga, Murcia, Palencia, Las Palmas, Sevilla, Valencia, Vizcaya, Zaragoza.
 AEMET_RADARS = ["am", "sa", "pm", "ba", "cc", "co", "ma", "ml", "mu", "vd", "ca", "se", "va", "ss", "za"]
@@ -97,8 +102,8 @@ def aca(work: Path, cache: dict, now: datetime) -> int:
 
 def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
     n, missing = 0, []
-    for radar in ["nacional"] + AEMET_RADARS:
-        url = f"{AEMET}/nacional" if radar == "nacional" else f"{AEMET}/regional/{radar}"
+    for radar in AEMET_RADARS:
+        url = f"{AEMET}/regional/{radar}"
         try:
             resp = s.get(url, params={"api_key": key}, timeout=30)
             if resp.status_code in (401, 403):
@@ -134,6 +139,27 @@ def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
     return n
 
 
+def aemet_composite(work: Path, cache: dict) -> int:
+    try:
+        # The CDN caches per Accept-Encoding and its gzip copy can be ~1 h old; each download holds
+        # ~4 h of frames, so staleness only delays frames, but ask for the less-requested copy.
+        r = s.get(AEMET_COMPOSITE, headers={"Accept-Encoding": "identity"}, timeout=60)
+        r.raise_for_status()
+        tf = tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz")
+        n = 0
+        for m in tf.getmembers():
+            hit = re.search(r"radw(\d{12})", m.name)
+            if not (m.isfile() and hit):
+                continue
+            when = datetime.strptime(hit.group(1), "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
+            add(work, cache, f"aemet/compo/{when:%Y%m%dT%H%M}.tif", tf.extractfile(m).read(), when)
+            n += 1
+        return n
+    except (requests.RequestException, tarfile.TarError) as e:
+        print("aemet composite failed", e, flush=True)
+        return 0
+
+
 def key_rejected(why: str):
     """Leave a marker the workflow turns into a GitHub issue (an email to the owner)."""
     print("AEMET key rejected:", why, flush=True)
@@ -163,6 +189,7 @@ def main(work: str):
     now = datetime.now(timezone.utc)
     cache: dict = {}
     print("aca tiles", aca(work, cache, now), flush=True)
+    print("aemet composite frames", aemet_composite(work, cache), flush=True)
     key = os.environ.get("AEMET_API_KEY", "").strip()
     print("aemet images", aemet(work, cache, key, now) if key else "skipped (no AEMET_API_KEY)", flush=True)
     for p in flush(cache):

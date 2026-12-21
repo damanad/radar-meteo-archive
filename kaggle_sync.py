@@ -28,10 +28,10 @@ One tar per UTC day (`YYYY-MM-DD.tar`):
 | --- | --- | --- |
 | Meteocat radar, 6-min rain intensity (mm/h), Catalonia | every 6 min | Mapbox vector tiles (zoom 5, x 15-16, y 11-12), rain-band polygons with `ELEV_MIN`/`ELEV_MAX` |
 | Meteocat radar + gauges, 1-hour accumulation (mm), Catalonia | every 30 min | same tiles; the tile stamped T matches rain gauges for the hour T-90 to T-30 min |
-| AEMET national radar composite | every 30 min | reflectivity image as AEMET publishes it |
-| AEMET regional radars (15) | every 10 min | reflectivity images as AEMET publishes them |
+| AEMET national radar composite | every 10 min | GeoTIFF (EPSG:4326, ~2.6 km), uint8 reflectivity classes, `aemet/compo/` |
+| AEMET regional radars (15) | every 10 min | GIF reflectivity images as AEMET publishes them |
 
-AEMET image names carry the capture time (UTC), not the image's own time. Gaps happen when a
+Regional AEMET image names carry the capture time (UTC); national composite names carry the frame time (UTC). Gaps happen when a
 scheduled run starts late or a source has no image.
 
 ## Credits and terms
