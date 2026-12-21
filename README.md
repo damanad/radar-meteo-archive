@@ -29,4 +29,10 @@ One release per month (`frames-YYYY-MM`), one tar per UTC day (`YYYY-MM-DD.tar`)
   Catalana de l'Aigua (ACA) real-time map. ACA publishes no reuse terms for these tiles.
 - "Fuente: AEMET" (Agencia Estatal de Meteorología), AEMET OpenData reuse conditions.
 
+## AEMET key
+
+AEMET keys last about 3 months. The workflow assumes the key was created on 2026-12-15; when you
+renew it, set the repository variable `AEMET_KEY_CREATED` (YYYY-MM-DD) to the new date. The job opens an issue (GitHub emails the owner) about two weeks before 3 months, and
+at once if AEMET rejects the key.
+
 Scheduled GitHub runs can start late or be skipped under load; gaps show as missing frames.

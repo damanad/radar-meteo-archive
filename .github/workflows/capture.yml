@@ -11,6 +11,7 @@ concurrency:
 
 permissions:
   contents: write                     # upload release assets
+  issues: write                       # warn about the AEMET key
 
 jobs:
   capture:
@@ -44,3 +45,21 @@ jobs:
                 --notes "One tar per UTC day. See README for sources, credits and layout." --latest=false
             gh release upload "$tag" "work/$f" --clobber
           done
+      - name: Warn when the AEMET key is rejected or about to expire
+        env:
+          KEY_CREATED: ${{ vars.AEMET_KEY_CREATED || '2026-12-15' }}   # date the current key was created
+        run: |
+          open_issue() {   # one open issue per title at a time
+            if [ -z "$(gh issue list --state open --search "$1 in:title" --json number --jq '.[].number')" ]; then
+              gh issue create --title "$1" --body "$2"
+            fi
+          }
+          if [ -f aemet_key_rejected.txt ]; then
+            open_issue "AEMET API key rejected" "AEMET OpenData refused the key ($(cat aemet_key_rejected.txt)). AEMET radar images are not being saved. Get a new key at https://opendata.aemet.es/centrodedescargas/altaUsuario and update the AEMET_API_KEY secret (and the AEMET_KEY_CREATED variable)."
+          fi
+          if [ -n "$KEY_CREATED" ]; then
+            days=$(( ( $(date -u +%s) - $(date -u -d "$KEY_CREATED" +%s) ) / 86400 ))
+            if [ "$days" -ge 76 ]; then
+              open_issue "AEMET API key expires soon" "The AEMET_API_KEY was created on $KEY_CREATED ($days days ago); AEMET keys last about 3 months. Get a new key at https://opendata.aemet.es/centrodedescargas/altaUsuario, update the secret and set AEMET_KEY_CREATED to the new date."
+            fi
+          fi

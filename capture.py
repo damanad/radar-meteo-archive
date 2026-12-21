@@ -97,7 +97,14 @@ def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
     for radar in ["nacional"] + AEMET_RADARS:
         url = f"{AEMET}/nacional" if radar == "nacional" else f"{AEMET}/regional/{radar}"
         try:
-            meta = s.get(url, params={"api_key": key}, timeout=30).json()
+            resp = s.get(url, params={"api_key": key}, timeout=30)
+            if resp.status_code in (401, 403):
+                key_rejected(f"HTTP {resp.status_code}")
+                return n
+            meta = resp.json()
+            if meta.get("estado") in (401, 403) or "api key" in str(meta.get("descripcion", "")).lower():
+                key_rejected(f"{meta.get('estado')} {meta.get('descripcion')}")
+                return n
             if meta.get("estado") != 200 or not meta.get("datos"):
                 print("aemet", radar, meta.get("estado"), meta.get("descripcion"), flush=True)
                 continue
@@ -118,6 +125,12 @@ def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
         n += 1
         time.sleep(1.5)                                   # AEMET allows ~50 requests a minute
     return n
+
+
+def key_rejected(why: str):
+    """Leave a marker the workflow turns into a GitHub issue (an email to the owner)."""
+    print("AEMET key rejected:", why, flush=True)
+    Path("aemet_key_rejected.txt").write_text(why)
 
 
 def flush(cache: dict) -> list[Path]:
