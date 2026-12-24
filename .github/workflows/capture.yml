@@ -36,6 +36,13 @@ jobs:
         env:
           AEMET_API_KEY: ${{ secrets.AEMET_API_KEY }}
         run: python capture.py work | tee capture.log
+      - name: Publish the newest rain at AEMET's stations (read by the Refugio app)
+        if: hashFiles('aemet_rain.json') != ''
+        run: |
+          gh release view live >/dev/null 2>&1 || \
+            gh release create live --title "Newest rain at AEMET's stations" --latest=false \
+              --notes "aemet_rain.json, replaced every 10 minutes. Hourly rain in mm, not validated. © AEMET (OpenData)."
+          gh release upload live aemet_rain.json --clobber
       - name: Upload changed day files to the month's release
         run: |
           for f in $(grep '^changed ' capture.log | cut -d' ' -f2); do
