@@ -7,10 +7,13 @@ Sources (both public, no login):
   * AEMET OpenData radar images (needs a free key in AEMET_API_KEY): the national composite
     (every 30 min) and the 15 regional radars (every 10 min). AEMET only serves the latest image,
     so this has to run every 10 minutes.
+  * AEMET OpenData hourly rain at its ~850 automatic stations (same key; the last 12 h or so).
 
 Output: work/<YYYY-MM-DD>.tar holding
   aca/<product>/<YYYYMMDDTHHMMSS>/<z>_<x>_<y>.pbf
   aemet/<radar>/<YYYYMMDDTHHMM>.<ext>        (time = AEMET's image time if given, else fetch time)
+  aemet/rain_gauges/<YYYYMMDDTHHMM>.json     (time = end of the hour)
+and aemet_rain.json in the current directory: the newest hours, for apps (see aemet_rain).
 
     python capture.py WORKDIR     # WORKDIR may already hold today's tar; new frames are appended
 """
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import re
 import os
 import sys
@@ -35,6 +39,8 @@ ACA_PRODUCTS = {"smc_radar/rain_intensity_6min": 6, "smc_radar_combined/rain_acc
 ACA_TILES = [(5, x, y) for x in (15, 16) for y in (11, 12)]
 BACKFILL_H = 6
 AEMET = "https://opendata.aemet.es/opendata/api/red/radar"
+AEMET_STATIONS = "https://opendata.aemet.es/opendata/api/observacion/convencional/todas"
+LATE_H = 5                              # stations report up to some hours late: an hour is archived after this
 # The OpenData national image (/api/red/radar/nacional) answers 404. AEMET's radar web page offers
 # the national composite instead as GeoTIFFs (EPSG:4326, ~2.6 km, uint8 reflectivity classes,
 # every 10 min, last ~4 h per download), no key needed.
@@ -140,6 +146,46 @@ def aemet(work: Path, cache: dict, key: str, now: datetime) -> int:
     return n
 
 
+def rain_table(rows: list[dict]) -> dict:
+    """AEMET's observations -> {"hours": [end of each hour, UTC], "stations": {id: [lat, lon, [mm or null, ...]]}}."""
+    ends = {r["fint"]: datetime.strptime(r["fint"], "%Y-%m-%dT%H:%M:%S%z").astimezone(timezone.utc)
+            for r in rows if r.get("fint")}
+    hours = sorted(set(ends.values()))
+    stations: dict = {}
+    for r in rows:
+        if r.get("fint") and isinstance(r.get("prec"), (int, float)) and r.get("lat") is not None and r.get("lon") is not None:
+            st = stations.setdefault(r["idema"], [round(r["lat"], 4), round(r["lon"], 4), [None] * len(hours)])
+            st[2][hours.index(ends[r["fint"]])] = r["prec"]
+    return {"hours": [f"{h:%Y-%m-%dT%H:%MZ}" for h in hours], "stations": stations}
+
+
+def aemet_rain(work: Path, cache: dict, key: str, now: datetime, live: Path = Path("aemet_rain.json")) -> int:
+    """Rain of the last hours at AEMET's stations: all of it to `live`, and each hour, once complete, to the archive."""
+    try:
+        resp = s.get(AEMET_STATIONS, params={"api_key": key}, timeout=30)
+        resp.raise_for_status()
+        meta = resp.json()
+        if meta.get("estado") != 200 or not meta.get("datos"):
+            print("aemet stations", meta.get("estado"), meta.get("descripcion"), flush=True)
+            return 0
+        r = s.get(meta["datos"], timeout=60)
+        r.raise_for_status()
+        table = rain_table(json.loads(r.content.decode("latin-1")))
+    except (requests.RequestException, ValueError) as e:
+        print("aemet stations failed", type(e).__name__, flush=True)      # not the message: it can hold the key
+        return 0
+    if not table["stations"]:
+        return 0
+    source = "AEMET OpenData, hourly rain in mm, not validated. © AEMET"
+    live.write_text(json.dumps({"source": source, "fetched": f"{now:%Y-%m-%dT%H:%MZ}", **table}, separators=(",", ":")))
+    for i, h in enumerate(table["hours"]):
+        when = datetime.strptime(h, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
+        if now - when >= timedelta(hours=LATE_H):
+            one = {k: [la, lo, mm[i]] for k, (la, lo, mm) in table["stations"].items() if mm[i] is not None}
+            add(work, cache, f"aemet/rain_gauges/{when:%Y%m%dT%H%M}.json", json.dumps(one, separators=(",", ":")).encode(), when)
+    return len(table["stations"])
+
+
 def aemet_composite(work: Path, cache: dict) -> int:
     try:
         # The CDN caches per Accept-Encoding and its gzip copy can be ~1 h old; each download holds
@@ -195,6 +241,7 @@ def main(work: str):
     print("aca tiles", aca(work, cache, now), flush=True)
     print("aemet composite frames", aemet_composite(work, cache), flush=True)
     key = os.environ.get("AEMET_API_KEY", "").strip()
+    print("aemet rain gauges", aemet_rain(work, cache, key, now) if key else "skipped (no AEMET_API_KEY)", flush=True)
     print("aemet images", aemet(work, cache, key, now) if key else "skipped (no AEMET_API_KEY)", flush=True)
     for p in flush(cache):
         print("changed", p.name)
